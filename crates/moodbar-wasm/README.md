@@ -12,7 +12,7 @@ npm install @moodbar/wasm
 
 ## Usage
 
-The package is built with `wasm-pack --target bundler`: it has no default `init` export and needs a bundler that loads `.wasm` imports (webpack 5 `asyncWebAssembly`, Vite with `vite-plugin-wasm`). The module is ready once the import resolves.
+The package is built with `wasm-pack --target bundler`: it has no default `init` export and no `init()` call. The `.wasm` file is loaded through an ESM import, so the module is ready once the import resolves.
 
 ```js
 import { analyze, analyze_with_options, svg, png, raw_rgb } from "@moodbar/wasm";
@@ -38,6 +38,15 @@ const pngBytes = png(analysis, { width: 600, height: 64, shape: "SplitStacked" }
 
 const legacyBytes = raw_rgb(analysis);
 ```
+
+## Bundlers
+
+- webpack 5: set `experiments: { asyncWebAssembly: true }`.
+- Vite: add `vite-plugin-wasm` (and `vite-plugin-top-level-await` for older build targets) to `plugins`.
+
+## Node
+
+Run scripts as ESM (`.mjs`). Node versions that still gate `.wasm` imports need `node --experimental-wasm-modules script.mjs`; Node 26 runs without the flag. Node prints an `ExperimentalWarning` about WebAssembly modules either way.
 
 ## Svg `shape` values
 
