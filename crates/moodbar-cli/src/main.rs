@@ -3,7 +3,8 @@
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-use std::ffi::OsStr;
+use std::collections::{BTreeMap, HashSet};
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -15,7 +16,8 @@ use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use moodbar_core::{
     analysis_to_raw_rgb_bytes, analyze_path, analyze_pcm_mono, parse_hex_color, render_png,
-    render_svg, DetectionMode, GenerateOptions, NormalizeMode, PngOptions, SvgOptions, SvgShape,
+    render_svg, DetectionMode, GenerateOptions, MoodbarDecodeError, NormalizeMode, PngOptions,
+    SvgOptions, SvgShape,
 };
 use rayon::prelude::*;
 use serde::Serialize;
@@ -271,6 +273,10 @@ fn run(cli: Cli) -> Result<i32> {
             let options = build_options(&dsp)?;
             let analysis = if stdin {
                 let mono = read_stdin_pcm_mono(stdin_format, channels)?;
+                if mono.is_empty() {
+                    return Err(MoodbarDecodeError::EmptyAudio)
+                        .context("failed to generate moodbar for <stdin>");
+                }
                 analyze_pcm_mono(sample_rate, &mono, &options)?
             } else {
                 let inpath = input.as_ref().expect("validated above");
@@ -342,19 +348,36 @@ fn run(cli: Cli) -> Result<i32> {
             force,
         } => {
             let options = build_options(&dsp)?;
-            let candidates = WalkDir::new(&input_dir)
-                .follow_links(false)
-                .into_iter()
-                .filter_map(std::result::Result::ok)
-                .filter(|e| e.file_type().is_file())
-                .filter(|e| looks_like_audio(e.path()))
-                .map(|e| e.path().to_path_buf())
-                .collect::<Vec<_>>();
+            // A regular file root is walked as a one-item batch; anything else must list.
+            let root = || format!("cannot read batch input {}", input_dir.display());
+            if !fs::metadata(&input_dir).with_context(root)?.is_file() {
+                fs::read_dir(&input_dir).with_context(root)?;
+            }
+            let mut candidates = Vec::new();
+            for entry in WalkDir::new(&input_dir).follow_links(false) {
+                match entry {
+                    Ok(e) if e.file_type().is_file() && looks_like_audio(e.path()) => {
+                        candidates.push(e.into_path());
+                    }
+                    Ok(_) => {}
+                    // Unreadable entries (.Trashes, lost+found) warn and leave the exit code alone.
+                    Err(err) => {
+                        let path = err.path().unwrap_or(&input_dir).display().to_string();
+                        // walkdir's Display repeats its io source; the path is reported already.
+                        let cause = err
+                            .io_error()
+                            .map_or_else(|| err.to_string(), ToString::to_string);
+                        if cli.json {
+                            eprintln!("{}", serde_json::json!({"input": path, "warning": cause}));
+                        } else {
+                            eprintln!("warning: skipped {path}: {cause}");
+                        }
+                    }
+                }
+            }
 
+            let candidates = plan_batch_outputs(&input_dir, &output_dir, &output_ext, candidates)?;
             let processed = candidates.len();
-            let input_dir = Arc::new(input_dir);
-            let output_dir = Arc::new(output_dir);
-            let output_ext = Arc::new(output_ext);
             let options = Arc::new(options);
             let render = Arc::new(render);
 
@@ -377,11 +400,8 @@ fn run(cli: Cli) -> Result<i32> {
             let outcomes = pool.install(|| {
                 candidates
                     .par_iter()
-                    .map(|src| {
-                        let rel = src.strip_prefix(&*input_dir).unwrap_or(src);
-                        let mut dst = output_dir.join(rel);
-                        dst.set_extension(output_ext.as_ref());
-                        let outcome = process_batch_item(src, &dst, &options, &render, force)
+                    .map(|(src, dst)| {
+                        let outcome = process_batch_item(src, dst, &options, &render, force)
                             .with_context(|| format!("{} -> {}", src.display(), dst.display()));
 
                         if progress {
@@ -403,7 +423,7 @@ fn run(cli: Cli) -> Result<i32> {
             let mut succeeded = 0usize;
             let mut skipped = 0usize;
             let mut failed = 0usize;
-            for (src, outcome) in candidates.iter().zip(outcomes) {
+            for ((src, _), outcome) in candidates.iter().zip(outcomes) {
                 match outcome {
                     Ok(BatchItemStatus::Generated) => succeeded += 1,
                     Ok(BatchItemStatus::Skipped) => skipped += 1,
@@ -469,6 +489,135 @@ fn build_options(dsp: &DspArgs) -> Result<GenerateOptions> {
         theme: dsp.theme.into_core(),
         custom_colors,
     })
+}
+
+/// Pairs each input with its output path, refusing the whole batch when two inputs
+/// share an output or an output would overwrite an input. Paths compare by their
+/// resolved form, case-folded when the output filesystem ignores case.
+fn plan_batch_outputs(
+    input_dir: &Path,
+    output_dir: &Path,
+    output_ext: &str,
+    candidates: Vec<PathBuf>,
+) -> Result<Vec<(PathBuf, PathBuf)>> {
+    let (_, input_root) = resolve_path(input_dir)?;
+    let (output_anchor, output_root) = resolve_path(output_dir)?;
+    let plans = candidates
+        .into_iter()
+        .map(|src| {
+            let rel = src.strip_prefix(input_dir).unwrap_or(&src);
+            // A file root leaves `rel` empty; `join("")` would add a trailing separator.
+            let under = |root: &Path| {
+                if rel.as_os_str().is_empty() {
+                    root.to_path_buf()
+                } else {
+                    root.join(rel)
+                }
+            };
+            let src_key = under(&input_root);
+            let (mut dst, mut dst_key) = (under(output_dir), under(&output_root));
+            dst.set_extension(output_ext);
+            dst_key.set_extension(output_ext);
+            (src, dst, src_key, dst_key)
+        })
+        .collect::<Vec<_>>();
+
+    let conflicts = |fold: bool| {
+        let key = |p: &Path| -> OsString {
+            if fold {
+                p.to_string_lossy().to_lowercase().into()
+            } else {
+                p.as_os_str().to_owned()
+            }
+        };
+        let inputs = plans
+            .iter()
+            .map(|(_, _, src_key, _)| key(src_key))
+            .collect::<HashSet<_>>();
+        let mut groups = BTreeMap::<OsString, Vec<_>>::new();
+        for (src, dst, _, dst_key) in &plans {
+            groups.entry(key(dst_key)).or_default().push((src, dst));
+        }
+        let mut messages = Vec::new();
+        for (dst_key, mut group) in groups {
+            group.sort();
+            let dst = group[0].1.display();
+            if group.len() > 1 {
+                let srcs = group.iter().map(|(src, _)| src.display().to_string());
+                let srcs = srcs.collect::<Vec<_>>().join(" and ");
+                messages.push(format!("{srcs} map to the same output {dst}"));
+            }
+            if inputs.contains(&dst_key) {
+                messages.push(format!("output {dst} would overwrite an input"));
+            }
+        }
+        messages
+    };
+
+    let exact = conflicts(false);
+    let folded = conflicts(true);
+    let messages = if folded != exact && is_case_insensitive(&output_anchor) {
+        folded
+    } else {
+        exact
+    };
+    if !messages.is_empty() {
+        anyhow::bail!("batch refused to start:\n  {}", messages.join("\n  "));
+    }
+    Ok(plans
+        .into_iter()
+        .map(|(src, dst, _, _)| (src, dst))
+        .collect())
+}
+
+/// Canonicalizes the nearest existing ancestor of `path` and re-appends the missing
+/// tail. Returns that ancestor and the resolved path. When no ancestor canonicalizes
+/// (a `..` after a missing directory, Windows virtual drives), both are the absolute
+/// spelling, so comparison still runs and the case probe takes its safe answer.
+fn resolve_path(path: &Path) -> Result<(PathBuf, PathBuf)> {
+    let mut anchor = path;
+    let mut tail = Vec::new();
+    loop {
+        let existing = if anchor.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            anchor
+        };
+        if let Ok(resolved) = fs::canonicalize(existing) {
+            let full = tail
+                .iter()
+                .rev()
+                .fold(resolved.clone(), |acc, c| acc.join(c));
+            return Ok((resolved, full));
+        }
+        match (anchor.parent(), anchor.file_name()) {
+            (Some(parent), Some(name)) => {
+                tail.push(name);
+                anchor = parent;
+            }
+            _ => {
+                let absolute = std::path::absolute(path)
+                    .with_context(|| format!("cannot resolve {}", path.display()))?;
+                return Ok((absolute.clone(), absolute));
+            }
+        }
+    }
+}
+
+/// Creates a uniquely named lowercase file in `dir` and checks whether its uppercase
+/// name resolves to it. A failed probe counts as case-insensitive, the safe answer.
+fn is_case_insensitive(dir: &Path) -> bool {
+    let nanos = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let name = format!(".moodbar-case-probe-{}-{nanos}", std::process::id());
+    let probe = dir.join(&name);
+    if fs::File::create_new(&probe).is_err() {
+        return true;
+    }
+    let insensitive = dir.join(name.to_uppercase()).symlink_metadata().is_ok();
+    let _ = fs::remove_file(&probe);
+    insensitive
 }
 
 #[derive(Copy, Clone)]

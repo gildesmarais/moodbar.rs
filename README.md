@@ -78,6 +78,10 @@ moodbar batch --help
 cargo run -p moodbar -- batch -i ./music -o ./moods --progress
 ```
 
+Batch refuses to start, and writes nothing, when two inputs map to the same output (for example `track.wav` and `track.flac`, or `Tone.WAV` and `tone.flac` on a case-insensitive filesystem) or when an output would overwrite an input. It reports every conflict and exits with status 2.
+
+A missing or unreadable input also exits with status 2. `-i` may name a single file, which writes `<output>.<ext>`. Unreadable subdirectories (such as `.Trashes` or `lost+found`) are skipped with a `warning: skipped <path>` line on stderr, or a JSON line with a `warning` key under `--json`. They do not change the exit code.
+
 ## Repository Layout
 
 - `crates/moodbar-analysis`: Source of truth for DSP, FFT, normalization, and rendering (SVG/PNG, including split-band shapes)

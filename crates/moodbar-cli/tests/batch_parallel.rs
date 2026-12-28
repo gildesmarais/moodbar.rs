@@ -223,3 +223,206 @@ fn batch_json_error_line_escapes_path() {
     assert_eq!(line["input"], bad.display().to_string());
     assert!(line["error"].as_str().is_some_and(|e| !e.is_empty()));
 }
+
+fn run_batch(input_dir: &Path, output_dir: &Path, extra: &[&str]) -> std::process::Output {
+    Command::new(moodbar_bin_path())
+        .args(["batch", "-i"])
+        .arg(input_dir)
+        .arg("-o")
+        .arg(output_dir)
+        .args(["--jobs", "2"])
+        .args(extra)
+        .output()
+        .expect("run batch")
+}
+
+/// Mirrors the CLI probe: a fresh lowercase file is visible under its uppercase name.
+fn dir_is_case_insensitive(dir: &Path) -> bool {
+    let probe = dir.join("case-probe");
+    fs::write(&probe, b"").expect("write probe");
+    let insensitive = dir.join("CASE-PROBE").exists();
+    fs::remove_file(&probe).expect("remove probe");
+    insensitive
+}
+
+#[test]
+fn batch_rejects_colliding_output_paths_before_writing() {
+    let temp = unique_temp_dir("collision");
+    let input_dir = temp.join("in");
+    let output_dir = temp.join("out");
+    write_test_wav(&input_dir.join("track.wav"));
+    fs::write(input_dir.join("track.flac"), b"not decoded").unwrap();
+    write_test_wav(&input_dir.join("sub").join("a.wav"));
+    fs::write(input_dir.join("sub").join("a.flac"), b"not decoded").unwrap();
+    write_test_wav(&input_dir.join("other.wav"));
+
+    for force in [false, true] {
+        let extra: &[&str] = if force { &["--force"] } else { &[] };
+        let out = run_batch(&input_dir, &output_dir, extra);
+        assert_eq!(out.status.code(), Some(2));
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(stderr.contains("same output"), "{stderr}");
+        assert!(stderr.contains("track.wav") && stderr.contains("track.flac"));
+        let sub = stderr
+            .find(&output_dir.join("sub").join("a.mood").display().to_string())
+            .expect("sub/a collision reported");
+        let top = stderr
+            .find(&output_dir.join("track.mood").display().to_string())
+            .expect("track collision reported");
+        assert!(
+            sub < top,
+            "collisions are reported in sorted order: {stderr}"
+        );
+        assert!(!output_dir.exists(), "nothing written before rejection");
+    }
+}
+
+#[test]
+fn batch_rejects_output_that_would_overwrite_an_input() {
+    let temp = unique_temp_dir("overwrite-input");
+    let same_dir = temp.join("same");
+    write_test_wav(&same_dir.join("t.wav"));
+    let side_by_side = temp.join("side");
+    write_test_wav(&side_by_side.join("track.wav"));
+    write_test_wav(&side_by_side.join("track.flac"));
+    // A second spelling of the same directory must not bypass the check.
+    let alias = side_by_side.join("..").join("side");
+    // A single-file input maps to `<output>.<ext>`, which can name the input itself.
+    let single = temp.join("single").join("song.wav");
+    write_test_wav(&single);
+
+    for force in [false, true] {
+        let force: &[&str] = if force { &["--force"] } else { &[] };
+        for (input, output, ext, victim) in [
+            (&same_dir, &same_dir, "wav", same_dir.join("t.wav")),
+            (
+                &side_by_side,
+                &alias,
+                "flac",
+                side_by_side.join("track.flac"),
+            ),
+            (&single, &single.with_extension(""), "wav", single.clone()),
+        ] {
+            let before = fs::read(&victim).unwrap();
+            let args = [&["--output-ext", ext], force].concat();
+            let out = run_batch(input, output, &args);
+            let stderr = String::from_utf8(out.stderr).unwrap();
+            assert_eq!(out.status.code(), Some(2), "{stderr}");
+            assert!(stderr.contains("would overwrite an input"), "{stderr}");
+            let name = victim.file_name().unwrap().to_str().unwrap();
+            assert!(stderr.contains(name), "{stderr}");
+            assert_eq!(fs::read(&victim).unwrap(), before);
+        }
+    }
+}
+
+#[test]
+fn batch_folds_case_only_on_case_insensitive_output_filesystems() {
+    let temp = unique_temp_dir("case-fold");
+    let input_dir = temp.join("in");
+    let output_dir = temp.join("out");
+    write_test_wav(&input_dir.join("Tone.WAV"));
+    fs::write(input_dir.join("tone.flac"), b"not decoded").unwrap();
+
+    let out = run_batch(&input_dir, &output_dir, &[]);
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    if dir_is_case_insensitive(&temp) {
+        assert_eq!(out.status.code(), Some(2), "{stderr}");
+        assert!(stderr.contains("same output"), "{stderr}");
+        assert!(!output_dir.exists(), "nothing written before rejection");
+    } else {
+        assert_ne!(out.status.code(), Some(2), "{stderr}");
+        assert!(output_dir.join("Tone.mood").exists());
+    }
+}
+
+#[test]
+fn batch_fails_when_input_dir_is_missing() {
+    let temp = unique_temp_dir("missing-input");
+    let out = run_batch(&temp.join("absent"), &temp.join("out"), &[]);
+    let stderr = String::from_utf8(out.stderr).expect("utf8 stderr");
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("absent"), "{stderr}");
+}
+
+#[cfg(unix)]
+#[test]
+fn batch_warns_on_unreadable_subdirectory_without_failing() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = unique_temp_dir("unreadable-subdir");
+    let input_dir = temp.join("in");
+    let locked = input_dir.join("locked");
+    fs::create_dir_all(&locked).expect("create locked dir");
+    write_test_wav(&input_dir.join("ok.wav"));
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).expect("lock dir");
+    if fs::read_dir(&locked).is_ok() {
+        // Running as root: permissions are not enforced, nothing to observe.
+        return;
+    }
+
+    let run = |json: bool| {
+        let mut cmd = Command::new(moodbar_bin_path());
+        if json {
+            cmd.arg("--json");
+        }
+        cmd.args(["batch", "--force", "-i"])
+            .arg(&input_dir)
+            .arg("-o")
+            .arg(temp.join("out"))
+            .output()
+            .expect("run batch")
+    };
+    let (plain, json) = (run(false), run(true));
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).expect("unlock dir");
+
+    for out in [&plain, &json] {
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{stdout}");
+        assert!(
+            stdout.contains("failed\": 0") || stdout.contains("failed: 0"),
+            "{stdout}"
+        );
+        assert!(
+            stdout.contains("processed\": 1") || stdout.contains("processed: 1"),
+            "{stdout}"
+        );
+    }
+    let stderr = String::from_utf8(plain.stderr).expect("utf8 stderr");
+    let expected = format!("warning: skipped {}: ", locked.display());
+    assert!(stderr.contains(&expected), "{stderr}");
+    assert_eq!(stderr.matches("os error").count(), 1, "{stderr}");
+
+    let stderr = String::from_utf8(json.stderr).expect("utf8 stderr");
+    let line: serde_json::Value =
+        serde_json::from_str(stderr.lines().next().expect("warning line"))
+            .unwrap_or_else(|err| panic!("stderr is not JSON ({err}): {stderr}"));
+    assert_eq!(line["input"], locked.display().to_string());
+    assert!(line.get("error").is_none(), "{line}");
+    let warning = line["warning"].as_str().expect("warning string");
+    assert_eq!(warning.matches("os error").count(), 1, "{warning}");
+}
+
+#[test]
+fn batch_accepts_single_file_input() {
+    let temp = unique_temp_dir("single-file");
+    let input = temp.join("tone.wav");
+    write_test_wav(&input);
+    let output = temp.join("out");
+    let out = run_batch(&input, &output, &[]);
+    let stdout = String::from_utf8(out.stdout).expect("utf8 stdout");
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(stdout.contains("succeeded: 1"), "{stdout}");
+    assert!(temp.join("out.mood").is_file(), "{stdout}");
+}
+
+#[test]
+fn batch_accepts_output_dir_through_missing_parent_dot_dot() {
+    let temp = unique_temp_dir("dot-dot-output");
+    let input_dir = temp.join("in");
+    write_test_wav(&input_dir.join("tone.wav"));
+    let output_dir = temp.join("new").join("..").join("out");
+    let out = run_batch(&input_dir, &output_dir, &[]);
+    let stderr = String::from_utf8(out.stderr).expect("utf8 stderr");
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(temp.join("out").join("tone.mood").is_file(), "{stderr}");
+}
