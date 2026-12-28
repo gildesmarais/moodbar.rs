@@ -325,3 +325,48 @@ fn batch_folds_case_only_on_case_insensitive_output_filesystems() {
         assert!(output_dir.join("Tone.mood").exists());
     }
 }
+
+#[test]
+fn batch_fails_when_input_dir_is_missing() {
+    let temp = unique_temp_dir("missing-input");
+    let out = run_batch(&temp.join("absent"), &temp.join("out"), &[]);
+    let stderr = String::from_utf8(out.stderr).expect("utf8 stderr");
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("absent"), "{stderr}");
+}
+
+#[cfg(unix)]
+#[test]
+fn batch_counts_unreadable_subdirectory_as_failure() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = unique_temp_dir("unreadable-subdir");
+    let input_dir = temp.join("in");
+    let locked = input_dir.join("locked");
+    fs::create_dir_all(&locked).expect("create locked dir");
+    write_test_wav(&input_dir.join("ok.wav"));
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).expect("lock dir");
+    if fs::read_dir(&locked).is_ok() {
+        // Running as root: permissions are not enforced, nothing to observe.
+        return;
+    }
+
+    let out = Command::new(moodbar_bin_path())
+        .args(["--json", "batch", "-i"])
+        .arg(&input_dir)
+        .arg("-o")
+        .arg(temp.join("out"))
+        .output()
+        .expect("run batch");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).expect("unlock dir");
+
+    let stdout = String::from_utf8(out.stdout).expect("utf8 stdout");
+    let stderr = String::from_utf8(out.stderr).expect("utf8 stderr");
+    assert_eq!(out.status.code(), Some(1), "{stdout}{stderr}");
+    assert!(stdout.contains("\"succeeded\": 1"), "{stdout}");
+    assert!(stdout.contains("\"failed\": 1"), "{stdout}");
+    let line: serde_json::Value = serde_json::from_str(stderr.lines().next().expect("error line"))
+        .unwrap_or_else(|err| panic!("stderr is not JSON ({err}): {stderr}"));
+    assert_eq!(line["input"], locked.display().to_string());
+    let error = line["error"].as_str().expect("error string");
+    assert_eq!(error.matches("os error").count(), 1, "{error}");
+}

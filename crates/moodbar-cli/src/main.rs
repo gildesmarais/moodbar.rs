@@ -343,14 +343,26 @@ fn run(cli: Cli) -> Result<i32> {
             force,
         } => {
             let options = build_options(&dsp)?;
-            let candidates = WalkDir::new(&input_dir)
-                .follow_links(false)
-                .into_iter()
-                .filter_map(std::result::Result::ok)
-                .filter(|e| e.file_type().is_file())
-                .filter(|e| looks_like_audio(e.path()))
-                .map(|e| e.path().to_path_buf())
-                .collect::<Vec<_>>();
+            fs::read_dir(&input_dir)
+                .with_context(|| format!("cannot read input directory {}", input_dir.display()))?;
+            let mut candidates = Vec::new();
+            let mut walk_failures = Vec::new();
+            for entry in WalkDir::new(&input_dir).follow_links(false) {
+                match entry {
+                    Ok(e) if e.file_type().is_file() && looks_like_audio(e.path()) => {
+                        candidates.push(e.into_path());
+                    }
+                    Ok(_) => {}
+                    Err(err) => {
+                        let path = err.path().unwrap_or(&input_dir).to_path_buf();
+                        // walkdir's Display repeats its io source; the path is reported already.
+                        let cause = err
+                            .io_error()
+                            .map_or_else(|| err.to_string(), ToString::to_string);
+                        walk_failures.push((path, Err(anyhow::anyhow!(cause))));
+                    }
+                }
+            }
 
             let candidates = plan_batch_outputs(&input_dir, &output_dir, &output_ext, candidates)?;
             let processed = candidates.len();
@@ -399,7 +411,8 @@ fn run(cli: Cli) -> Result<i32> {
             let mut succeeded = 0usize;
             let mut skipped = 0usize;
             let mut failed = 0usize;
-            for ((src, _), outcome) in candidates.iter().zip(outcomes) {
+            let sources = candidates.into_iter().map(|(src, _)| src);
+            for (src, outcome) in sources.zip(outcomes).chain(walk_failures) {
                 match outcome {
                     Ok(BatchItemStatus::Generated) => succeeded += 1,
                     Ok(BatchItemStatus::Skipped) => skipped += 1,
@@ -419,7 +432,7 @@ fn run(cli: Cli) -> Result<i32> {
             }
 
             let result = BatchResult {
-                processed,
+                processed: succeeded + skipped + failed,
                 succeeded,
                 skipped,
                 failed,
