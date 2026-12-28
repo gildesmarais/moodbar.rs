@@ -52,7 +52,7 @@ Run scripts as ESM (`.mjs`). Node versions that still gate `.wasm` imports need 
 
 `Strip`, `Waveform`, `SplitStacked`, `SplitWaveform`, `SplitLanes`, `SplitCentrifugal`, `SplitOverlapping` (PascalCase in JSON options).
 
-Split SVG output includes CSS classes (`mood-low`, `mood-mid`, `mood-high`) for styling.
+Split SVG output includes CSS classes (`mb-bass`, `mb-mid`, `mb-treble`) for styling.
 
 ## Related crates
 

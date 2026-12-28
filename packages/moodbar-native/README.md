@@ -47,7 +47,7 @@ const fromMemory = await generate(
 
 `Strip` | `Waveform` | `SplitStacked` | `SplitWaveform` | `SplitLanes` | `SplitCentrifugal` | `SplitOverlapping`
 
-Split SVG output exposes CSS classes `mood-low`, `mood-mid`, `mood-high`.
+Split SVG output exposes CSS classes `mb-bass`, `mb-mid`, `mb-treble`.
 
 ## Options
 

@@ -42,7 +42,7 @@ Types re-exported from `options` and `types`: `GenerateOptions`, `MoodbarAnalysi
 | `SplitCentrifugal` | Centrifugal split layout.                       |
 | `SplitOverlapping` | Overlapping semi-transparent band layers.       |
 
-Split SVG renderers emit CSS classes (`mood-low`, `mood-mid`, `mood-high`) for styling. Split layouts derive band energy from `SpectralBands` (first three channels when more bands are configured).
+Split SVG renderers emit CSS classes (`mb-bass`, `mb-mid`, `mb-treble`) for styling. Split layouts derive band energy from `SpectralBands` (first three channels when more bands are configured).
 
 ## Usage
 
