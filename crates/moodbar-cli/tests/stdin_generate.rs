@@ -117,3 +117,14 @@ fn generate_stdin_rejects_invalid_options_without_panicking() {
         assert!(!stderr.contains("panicked"), "{args:?}: {stderr}");
     }
 }
+
+#[test]
+fn generate_stdin_rejects_empty_input_like_file_input() {
+    let temp = unique_temp_dir("empty");
+    let output = temp.join("out.mood");
+    let out = run_stdin_generate(&["--sample-rate", "44100"], &output, &[]);
+    let stderr = String::from_utf8(out.stderr).expect("utf8 stderr");
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("no samples"), "{stderr}");
+    assert!(!output.exists(), "empty stdin must not write output");
+}

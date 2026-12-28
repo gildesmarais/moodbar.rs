@@ -16,7 +16,8 @@ use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use moodbar_core::{
     analysis_to_raw_rgb_bytes, analyze_path, analyze_pcm_mono, parse_hex_color, render_png,
-    render_svg, DetectionMode, GenerateOptions, NormalizeMode, PngOptions, SvgOptions, SvgShape,
+    render_svg, DetectionMode, GenerateOptions, MoodbarDecodeError, NormalizeMode, PngOptions,
+    SvgOptions, SvgShape,
 };
 use rayon::prelude::*;
 use serde::Serialize;
@@ -272,6 +273,10 @@ fn run(cli: Cli) -> Result<i32> {
             let options = build_options(&dsp)?;
             let analysis = if stdin {
                 let mono = read_stdin_pcm_mono(stdin_format, channels)?;
+                if mono.is_empty() {
+                    return Err(MoodbarDecodeError::EmptyAudio)
+                        .context("failed to generate moodbar for <stdin>");
+                }
                 analyze_pcm_mono(sample_rate, &mono, &options)?
             } else {
                 let inpath = input.as_ref().expect("validated above");
