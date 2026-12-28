@@ -12,7 +12,6 @@ publish = false
 crate-type = ["staticlib", "cdylib"]
 
 [dependencies]
-base64.workspace = true
 moodbar-analysis = { path = "../moodbar-analysis", features = ["png"] }
 moodbar-bindings-schema = { path = "../moodbar-bindings-schema" }
 moodbar-decode = { path = "../moodbar-decode" }
@@ -22,6 +21,7 @@ thiserror.workspace = true
 once_cell.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
+base64.workspace = true
 jni.workspace = true
 
 [dev-dependencies]
