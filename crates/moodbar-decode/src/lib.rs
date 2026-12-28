@@ -32,10 +32,10 @@ pub enum MoodbarDecodeError {
     #[error("decoded stream has no samples")]
     EmptyAudio,
     /// Underlying input/output failure.
-    #[error("I/O error: {0}")]
+    #[error(transparent)]
     Io(#[from] std::io::Error),
     /// Codec or container decoding failure.
-    #[error("decode error: {0}")]
+    #[error(transparent)]
     Decode(#[from] SymphoniaError),
     /// Analysis rejected the options (checked before any I/O) or the decoded stream.
     #[error(transparent)]
@@ -280,6 +280,28 @@ fn analyze_media_source(
 mod tests {
     use super::*;
     use symphonia::core::audio::{AsAudioBufferRef, AudioBuffer, Channels, Signal, SignalSpec};
+
+    /// Mirrors anyhow's `{:#}`: each error in the source chain, joined by ": ".
+    fn alternate_chain(err: &dyn std::error::Error) -> String {
+        let mut parts = vec![err.to_string()];
+        let mut source = err.source();
+        while let Some(inner) = source {
+            parts.push(inner.to_string());
+            source = inner.source();
+        }
+        parts.join(": ")
+    }
+
+    #[test]
+    fn io_error_chain_names_the_os_message_once() {
+        let missing = Path::new("/nonexistent/moodbar-decode-missing.wav");
+        let err = analyze_path(missing, &GenerateOptions::default()).unwrap_err();
+        let chain = alternate_chain(&err);
+        assert!(matches!(err, MoodbarDecodeError::Io(_)), "{chain}");
+        assert_eq!(chain.matches("os error").count(), 1, "{chain}");
+        // Plain Display (used by the FFI last-error message) keeps the OS message too.
+        assert!(err.to_string().contains("os error"), "{err}");
+    }
 
     fn stereo_packet(frames: usize) -> AudioBuffer<f32> {
         let spec = SignalSpec::new(44_100, Channels::FRONT_LEFT | Channels::FRONT_RIGHT);
