@@ -7,7 +7,7 @@ public class MoodbarNativeModule: Module {
 
     AsyncFunction("analyzeFromUri") { (uri: String, optionsJson: String?) throws -> [String: Any] in
       let resolvedPath = try self.resolvePath(from: uri)
-      var summary = MoodbarNativeAnalysisSummary(handle: 0, frame_count: 0, channel_count: 0)
+      var summary = MoodbarNativeAnalysisSummary()
       let status = resolvedPath.withCString { pathPtr in
         withOptionalCString(optionsJson) { optionsPtr in
           moodbar_native_analysis_from_path(pathPtr, optionsPtr, &summary)
@@ -26,7 +26,7 @@ public class MoodbarNativeModule: Module {
         throw NSError(domain: "MoodbarNative", code: 1, userInfo: [NSLocalizedDescriptionKey: "input bytes were not valid base64"])
       }
 
-      var summary = MoodbarNativeAnalysisSummary(handle: 0, frame_count: 0, channel_count: 0)
+      var summary = MoodbarNativeAnalysisSummary()
       let status = data.withUnsafeBytes { rawBuffer in
         let bytes = rawBuffer.bindMemory(to: UInt8.self).baseAddress
         return withOptionalCString(fileExtension) { extensionPtr in
@@ -86,7 +86,7 @@ public class MoodbarNativeModule: Module {
     }
   }
 
-  private func throwIfNeeded(_ status: MoodbarNativeStatus) throws {
+  private func throwIfNeeded(_ status: Int32) throws {
     if status == 0 {
       return
     }

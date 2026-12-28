@@ -1,4 +1,4 @@
-.PHONY: test test-core test-cli parity fmt lint check tdd tdd-core ci wasm publish-check-wasm wasm-docs native native-ios native-android publish-check-native publish-check-native-ios publish-check-native-android
+.PHONY: test test-core test-cli parity fmt lint check tdd tdd-core ci wasm publish-check-wasm wasm-docs native native-ios check-native-ios-swift native-android publish-check-native publish-check-native-ios publish-check-native-android
 
 WASM_NPM_PACKAGE_DIR := crates/moodbar-wasm/pkg
 WASM_NPM_PACKAGE_JSON_SOURCE := crates/moodbar-wasm/package.json
@@ -73,6 +73,9 @@ native:
 native-ios:
 	./scripts/build-native-ios.sh
 	$(MAKE) native
+
+check-native-ios-swift:
+	./scripts/check-native-ios-swift.sh
 
 native-android:
 	./scripts/build-native-android.sh
