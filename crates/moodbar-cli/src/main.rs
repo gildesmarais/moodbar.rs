@@ -354,20 +354,24 @@ fn run(cli: Cli) -> Result<i32> {
                 fs::read_dir(&input_dir).with_context(root)?;
             }
             let mut candidates = Vec::new();
-            let mut walk_failures = Vec::new();
             for entry in WalkDir::new(&input_dir).follow_links(false) {
                 match entry {
                     Ok(e) if e.file_type().is_file() && looks_like_audio(e.path()) => {
                         candidates.push(e.into_path());
                     }
                     Ok(_) => {}
+                    // Unreadable entries (.Trashes, lost+found) warn and leave the exit code alone.
                     Err(err) => {
-                        let path = err.path().unwrap_or(&input_dir).to_path_buf();
+                        let path = err.path().unwrap_or(&input_dir).display().to_string();
                         // walkdir's Display repeats its io source; the path is reported already.
                         let cause = err
                             .io_error()
                             .map_or_else(|| err.to_string(), ToString::to_string);
-                        walk_failures.push((path, Err(anyhow::anyhow!(cause))));
+                        if cli.json {
+                            eprintln!("{}", serde_json::json!({"input": path, "warning": cause}));
+                        } else {
+                            eprintln!("warning: skipped {path}: {cause}");
+                        }
                     }
                 }
             }
@@ -419,8 +423,7 @@ fn run(cli: Cli) -> Result<i32> {
             let mut succeeded = 0usize;
             let mut skipped = 0usize;
             let mut failed = 0usize;
-            let sources = candidates.into_iter().map(|(src, _)| src);
-            for (src, outcome) in sources.zip(outcomes).chain(walk_failures) {
+            for ((src, _), outcome) in candidates.iter().zip(outcomes) {
                 match outcome {
                     Ok(BatchItemStatus::Generated) => succeeded += 1,
                     Ok(BatchItemStatus::Skipped) => skipped += 1,
@@ -440,7 +443,7 @@ fn run(cli: Cli) -> Result<i32> {
             }
 
             let result = BatchResult {
-                processed: succeeded + skipped + failed,
+                processed,
                 succeeded,
                 skipped,
                 failed,

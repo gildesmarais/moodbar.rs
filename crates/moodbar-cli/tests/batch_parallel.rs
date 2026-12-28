@@ -347,7 +347,7 @@ fn batch_fails_when_input_dir_is_missing() {
 
 #[cfg(unix)]
 #[test]
-fn batch_counts_unreadable_subdirectory_as_failure() {
+fn batch_warns_on_unreadable_subdirectory_without_failing() {
     use std::os::unix::fs::PermissionsExt;
     let temp = unique_temp_dir("unreadable-subdir");
     let input_dir = temp.join("in");
@@ -360,25 +360,46 @@ fn batch_counts_unreadable_subdirectory_as_failure() {
         return;
     }
 
-    let out = Command::new(moodbar_bin_path())
-        .args(["--json", "batch", "-i"])
-        .arg(&input_dir)
-        .arg("-o")
-        .arg(temp.join("out"))
-        .output()
-        .expect("run batch");
+    let run = |json: bool| {
+        let mut cmd = Command::new(moodbar_bin_path());
+        if json {
+            cmd.arg("--json");
+        }
+        cmd.args(["batch", "--force", "-i"])
+            .arg(&input_dir)
+            .arg("-o")
+            .arg(temp.join("out"))
+            .output()
+            .expect("run batch")
+    };
+    let (plain, json) = (run(false), run(true));
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).expect("unlock dir");
 
-    let stdout = String::from_utf8(out.stdout).expect("utf8 stdout");
-    let stderr = String::from_utf8(out.stderr).expect("utf8 stderr");
-    assert_eq!(out.status.code(), Some(1), "{stdout}{stderr}");
-    assert!(stdout.contains("\"succeeded\": 1"), "{stdout}");
-    assert!(stdout.contains("\"failed\": 1"), "{stdout}");
-    let line: serde_json::Value = serde_json::from_str(stderr.lines().next().expect("error line"))
-        .unwrap_or_else(|err| panic!("stderr is not JSON ({err}): {stderr}"));
+    for out in [&plain, &json] {
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{stdout}");
+        assert!(
+            stdout.contains("failed\": 0") || stdout.contains("failed: 0"),
+            "{stdout}"
+        );
+        assert!(
+            stdout.contains("processed\": 1") || stdout.contains("processed: 1"),
+            "{stdout}"
+        );
+    }
+    let stderr = String::from_utf8(plain.stderr).expect("utf8 stderr");
+    let expected = format!("warning: skipped {}: ", locked.display());
+    assert!(stderr.contains(&expected), "{stderr}");
+    assert_eq!(stderr.matches("os error").count(), 1, "{stderr}");
+
+    let stderr = String::from_utf8(json.stderr).expect("utf8 stderr");
+    let line: serde_json::Value =
+        serde_json::from_str(stderr.lines().next().expect("warning line"))
+            .unwrap_or_else(|err| panic!("stderr is not JSON ({err}): {stderr}"));
     assert_eq!(line["input"], locked.display().to_string());
-    let error = line["error"].as_str().expect("error string");
-    assert_eq!(error.matches("os error").count(), 1, "{error}");
+    assert!(line.get("error").is_none(), "{line}");
+    let warning = line["warning"].as_str().expect("warning string");
+    assert_eq!(warning.matches("os error").count(), 1, "{warning}");
 }
 
 #[test]
