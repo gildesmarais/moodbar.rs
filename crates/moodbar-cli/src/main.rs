@@ -3,6 +3,7 @@
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs;
 use std::io::Read;
@@ -351,10 +352,25 @@ fn run(cli: Cli) -> Result<i32> {
                 .map(|e| e.path().to_path_buf())
                 .collect::<Vec<_>>();
 
+            let mut destinations = HashMap::new();
+            let candidates = candidates
+                .into_iter()
+                .map(|src| {
+                    let rel = src.strip_prefix(&input_dir).unwrap_or(&src);
+                    let mut dst = output_dir.join(rel);
+                    dst.set_extension(&output_ext);
+                    if let Some(previous) = destinations.insert(dst.clone(), src.clone()) {
+                        anyhow::bail!(
+                            "{} and {} map to the same output {}",
+                            previous.display(),
+                            src.display(),
+                            dst.display()
+                        );
+                    }
+                    Ok((src, dst))
+                })
+                .collect::<Result<Vec<_>>>()?;
             let processed = candidates.len();
-            let input_dir = Arc::new(input_dir);
-            let output_dir = Arc::new(output_dir);
-            let output_ext = Arc::new(output_ext);
             let options = Arc::new(options);
             let render = Arc::new(render);
 
@@ -377,11 +393,8 @@ fn run(cli: Cli) -> Result<i32> {
             let outcomes = pool.install(|| {
                 candidates
                     .par_iter()
-                    .map(|src| {
-                        let rel = src.strip_prefix(&*input_dir).unwrap_or(src);
-                        let mut dst = output_dir.join(rel);
-                        dst.set_extension(output_ext.as_ref());
-                        let outcome = process_batch_item(src, &dst, &options, &render, force)
+                    .map(|(src, dst)| {
+                        let outcome = process_batch_item(src, dst, &options, &render, force)
                             .with_context(|| format!("{} -> {}", src.display(), dst.display()));
 
                         if progress {
@@ -403,7 +416,7 @@ fn run(cli: Cli) -> Result<i32> {
             let mut succeeded = 0usize;
             let mut skipped = 0usize;
             let mut failed = 0usize;
-            for (src, outcome) in candidates.iter().zip(outcomes) {
+            for ((src, _), outcome) in candidates.iter().zip(outcomes) {
                 match outcome {
                     Ok(BatchItemStatus::Generated) => succeeded += 1,
                     Ok(BatchItemStatus::Skipped) => skipped += 1,

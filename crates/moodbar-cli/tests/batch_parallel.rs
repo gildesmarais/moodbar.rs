@@ -223,3 +223,31 @@ fn batch_json_error_line_escapes_path() {
     assert_eq!(line["input"], bad.display().to_string());
     assert!(line["error"].as_str().is_some_and(|e| !e.is_empty()));
 }
+
+#[test]
+fn batch_rejects_colliding_output_paths_before_writing() {
+    let temp = unique_temp_dir("collision");
+    let input_dir = temp.join("in");
+    let output_dir = temp.join("out");
+    write_test_wav(&input_dir.join("track.wav"));
+    fs::write(input_dir.join("track.flac"), b"not decoded").unwrap();
+
+    for force in [false, true] {
+        let mut command = Command::new(moodbar_bin_path());
+        command
+            .args(["batch", "-i"])
+            .arg(&input_dir)
+            .arg("-o")
+            .arg(&output_dir)
+            .args(["--jobs", "2"]);
+        if force {
+            command.arg("--force");
+        }
+        let out = command.output().expect("run batch");
+        assert!(!out.status.success());
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(stderr.contains("same output"), "{stderr}");
+        assert!(stderr.contains("track.wav") && stderr.contains("track.flac"));
+        assert!(!output_dir.join("track.mood").exists());
+    }
+}
