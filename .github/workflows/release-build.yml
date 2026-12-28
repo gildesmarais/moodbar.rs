@@ -35,7 +35,7 @@ jobs:
           targets: ${{ matrix.target }}
 
       - name: Build release (locked)
-        run: cargo build --release --locked --target ${{ matrix.target }}
+        run: cargo build -p moodbar --release --locked --target ${{ matrix.target }}
 
       - name: Package artifact
         run: |
