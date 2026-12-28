@@ -370,3 +370,16 @@ fn batch_counts_unreadable_subdirectory_as_failure() {
     let error = line["error"].as_str().expect("error string");
     assert_eq!(error.matches("os error").count(), 1, "{error}");
 }
+
+#[test]
+fn batch_accepts_single_file_input() {
+    let temp = unique_temp_dir("single-file");
+    let input = temp.join("tone.wav");
+    write_test_wav(&input);
+    let output = temp.join("out");
+    let out = run_batch(&input, &output, &[]);
+    let stdout = String::from_utf8(out.stdout).expect("utf8 stdout");
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(stdout.contains("succeeded: 1"), "{stdout}");
+    assert!(temp.join("out.mood").is_file(), "{stdout}");
+}

@@ -348,8 +348,11 @@ fn run(cli: Cli) -> Result<i32> {
             force,
         } => {
             let options = build_options(&dsp)?;
-            fs::read_dir(&input_dir)
-                .with_context(|| format!("cannot read input directory {}", input_dir.display()))?;
+            // A regular file root is walked as a one-item batch; anything else must list.
+            let root = || format!("cannot read batch input {}", input_dir.display());
+            if !fs::metadata(&input_dir).with_context(root)?.is_file() {
+                fs::read_dir(&input_dir).with_context(root)?;
+            }
             let mut candidates = Vec::new();
             let mut walk_failures = Vec::new();
             for entry in WalkDir::new(&input_dir).follow_links(false) {
