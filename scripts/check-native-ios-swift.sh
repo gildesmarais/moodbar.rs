@@ -15,6 +15,10 @@ TARGET="arm64-apple-ios14.0-simulator"
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
+CRATE_HEADER="$ROOT_DIR/crates/moodbar-native-ffi/include/moodbar_native_ffi.h"
+cmp -s "$CRATE_HEADER" "$IOS_DIR/include/moodbar_native_ffi.h" \
+  || { echo "ios/include header is stale; copy it from $CRATE_HEADER" >&2; exit 1; }
+
 mkdir -p "$WORK_DIR/pod" "$WORK_DIR/expo"
 cp "$IOS_DIR"/include/*.h "$WORK_DIR/pod/"
 for header in "$IOS_DIR"/include/*.h; do
