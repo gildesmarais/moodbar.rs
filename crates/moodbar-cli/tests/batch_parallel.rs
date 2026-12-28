@@ -414,3 +414,15 @@ fn batch_accepts_single_file_input() {
     assert!(stdout.contains("succeeded: 1"), "{stdout}");
     assert!(temp.join("out.mood").is_file(), "{stdout}");
 }
+
+#[test]
+fn batch_accepts_output_dir_through_missing_parent_dot_dot() {
+    let temp = unique_temp_dir("dot-dot-output");
+    let input_dir = temp.join("in");
+    write_test_wav(&input_dir.join("tone.wav"));
+    let output_dir = temp.join("new").join("..").join("out");
+    let out = run_batch(&input_dir, &output_dir, &[]);
+    let stderr = String::from_utf8(out.stderr).expect("utf8 stderr");
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(temp.join("out").join("tone.mood").is_file(), "{stderr}");
+}

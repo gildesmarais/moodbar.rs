@@ -571,7 +571,9 @@ fn plan_batch_outputs(
 }
 
 /// Canonicalizes the nearest existing ancestor of `path` and re-appends the missing
-/// tail. Returns that ancestor and the resolved path.
+/// tail. Returns that ancestor and the resolved path. When no ancestor canonicalizes
+/// (a `..` after a missing directory, Windows virtual drives), both are the absolute
+/// spelling, so comparison still runs and the case probe takes its safe answer.
 fn resolve_path(path: &Path) -> Result<(PathBuf, PathBuf)> {
     let mut anchor = path;
     let mut tail = Vec::new();
@@ -593,7 +595,11 @@ fn resolve_path(path: &Path) -> Result<(PathBuf, PathBuf)> {
                 tail.push(name);
                 anchor = parent;
             }
-            _ => anyhow::bail!("cannot resolve {}", path.display()),
+            _ => {
+                let absolute = std::path::absolute(path)
+                    .with_context(|| format!("cannot resolve {}", path.display()))?;
+                return Ok((absolute.clone(), absolute));
+            }
         }
     }
 }
