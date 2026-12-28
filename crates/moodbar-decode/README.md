@@ -30,4 +30,4 @@ Convenience helpers `generate_moodbar_from_path` and `generate_moodbar_from_byte
 
 ## Supported formats
 
-All formats enabled by default in Symphonia: `mp3`, `ogg` (Vorbis), `flac`, `wav`, `aac`, `mp4`, and others Symphonia probes.
+Symphonia features enabled in the workspace `Cargo.toml`: `aac`, `adpcm`, `alac`, `flac`, `isomp4` (mp4/m4a), `mkv`, `mp3`, `ogg`, `pcm`, `vorbis`, `wav`.

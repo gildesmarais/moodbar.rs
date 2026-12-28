@@ -48,7 +48,7 @@ python3 -m http.server -d docs
 
 ## CI and Releases
 
-All packages and releases are automatically published via GitHub Actions (with trusted publishing).
+All packages and releases are automatically published via GitHub Actions. The npm packages use OIDC trusted publishing; the crates.io workflow (`publish-crates.yml`) authenticates with the `CARGO_REGISTRY_TOKEN` repository secret.
 
 - CI workflow (Rust core): `.github/workflows/rust-ci.yml`
 - CI workflow (WASM package): `.github/workflows/wasm-ci.yml`
