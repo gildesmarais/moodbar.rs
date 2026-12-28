@@ -1,7 +1,9 @@
 name: pr-semver-label
 
 on:
-  pull_request_target:
+  # GitHub blocks pull_request_target on public repositories by default.
+  # pull_request gives fork PRs a read-only token, so they are skipped.
+  pull_request:
     types: [opened, edited, reopened]
 
 permissions:
@@ -9,6 +11,7 @@ permissions:
 
 jobs:
   label:
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
