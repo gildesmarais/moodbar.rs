@@ -78,6 +78,8 @@ moodbar batch --help
 cargo run -p moodbar -- batch -i ./music -o ./moods --progress
 ```
 
+Batch refuses to start, and writes nothing, when two inputs map to the same output (for example `track.wav` and `track.flac`, or `Tone.WAV` and `tone.flac` on a case-insensitive filesystem) or when an output would overwrite an input. It reports every conflict and exits with status 2.
+
 ## Repository Layout
 
 - `crates/moodbar-analysis`: Source of truth for DSP, FFT, normalization, and rendering (SVG/PNG, including split-band shapes)
