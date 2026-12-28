@@ -287,21 +287,31 @@ fn batch_rejects_output_that_would_overwrite_an_input() {
     write_test_wav(&side_by_side.join("track.flac"));
     // A second spelling of the same directory must not bypass the check.
     let alias = side_by_side.join("..").join("side");
+    // A single-file input maps to `<output>.<ext>`, which can name the input itself.
+    let single = temp.join("single").join("song.wav");
+    write_test_wav(&single);
 
     for force in [false, true] {
         let force: &[&str] = if force { &["--force"] } else { &[] };
-        for (input_dir, output_dir, ext, victim) in [
-            (&same_dir, &same_dir, "wav", "t.wav"),
-            (&side_by_side, &alias, "flac", "track.flac"),
+        for (input, output, ext, victim) in [
+            (&same_dir, &same_dir, "wav", same_dir.join("t.wav")),
+            (
+                &side_by_side,
+                &alias,
+                "flac",
+                side_by_side.join("track.flac"),
+            ),
+            (&single, &single.with_extension(""), "wav", single.clone()),
         ] {
-            let before = fs::read(input_dir.join(victim)).unwrap();
+            let before = fs::read(&victim).unwrap();
             let args = [&["--output-ext", ext], force].concat();
-            let out = run_batch(input_dir, output_dir, &args);
-            assert_eq!(out.status.code(), Some(2));
+            let out = run_batch(input, output, &args);
             let stderr = String::from_utf8(out.stderr).unwrap();
+            assert_eq!(out.status.code(), Some(2), "{stderr}");
             assert!(stderr.contains("would overwrite an input"), "{stderr}");
-            assert!(stderr.contains(victim), "{stderr}");
-            assert_eq!(fs::read(input_dir.join(victim)).unwrap(), before);
+            let name = victim.file_name().unwrap().to_str().unwrap();
+            assert!(stderr.contains(name), "{stderr}");
+            assert_eq!(fs::read(&victim).unwrap(), before);
         }
     }
 }

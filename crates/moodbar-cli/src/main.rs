@@ -503,8 +503,16 @@ fn plan_batch_outputs(
         .into_iter()
         .map(|src| {
             let rel = src.strip_prefix(input_dir).unwrap_or(&src);
-            let src_key = input_root.join(rel);
-            let (mut dst, mut dst_key) = (output_dir.join(rel), output_root.join(rel));
+            // A file root leaves `rel` empty; `join("")` would add a trailing separator.
+            let under = |root: &Path| {
+                if rel.as_os_str().is_empty() {
+                    root.to_path_buf()
+                } else {
+                    root.join(rel)
+                }
+            };
+            let src_key = under(&input_root);
+            let (mut dst, mut dst_key) = (under(output_dir), under(&output_root));
             dst.set_extension(output_ext);
             dst_key.set_extension(output_ext);
             (src, dst, src_key, dst_key)
